@@ -21,12 +21,15 @@ impl TouchHandler for WinitState {
         _: &Connection,
         _: &QueueHandle<Self>,
         touch: &WlTouch,
-        _: u32,
+        serial: u32,
         _: u32,
         surface: WlSurface,
         id: i32,
         position: (f64, f64),
     ) {
+        // A tap may copy, just as a click may.
+        self.clipboard.note_input(&touch.seat().id(), serial);
+
         let window_id = wayland::make_wid(&surface);
         let scale_factor = match self.windows.get_mut().get(&window_id) {
             Some(window) => window.lock().unwrap().scale_factor(),
@@ -64,10 +67,13 @@ impl TouchHandler for WinitState {
         _: &Connection,
         _: &QueueHandle<Self>,
         touch: &WlTouch,
-        _: u32,
+        serial: u32,
         _: u32,
         id: i32,
     ) {
+        // A tap may copy, just as a click may.
+        self.clipboard.note_input(&touch.seat().id(), serial);
+
         let seat_state = match self.seats.get_mut(&touch.seat().id()) {
             Some(seat_state) => seat_state,
             None => {
