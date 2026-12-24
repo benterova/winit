@@ -185,6 +185,12 @@ pub trait WindowExtWayland {
     /// [occluded]: crate::event::WindowEvent::Occluded
     /// [`RedrawRequested`]: crate::event::WindowEvent::RedrawRequested
     fn notify_presentation_paused(&self);
+
+    /// Tells the input method the text around the cursor of the focused text field: the text, and the byte offsets in
+    /// it of the cursor and of the other end of the selection. The protocol allows at most 4000 bytes. Without it an
+    /// input method gives no suggestions for the word at the cursor and cannot replace it. `None` keeps the input
+    /// method uninformed, as for a password. It does nothing on X11.
+    fn set_ime_surrounding_text(&self, surrounding: Option<(String, usize, usize)>);
 }
 
 impl WindowExtWayland for Window {
@@ -207,6 +213,19 @@ impl WindowExtWayland for Window {
             crate::platform_impl::Window::X(_) => (),
             #[cfg(wayland_platform)]
             crate::platform_impl::Window::Wayland(window) => window.notify_presentation_paused(),
+        }
+    }
+
+    #[inline]
+    fn set_ime_surrounding_text(&self, surrounding: Option<(String, usize, usize)>) {
+        #[allow(clippy::single_match)]
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => (),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => {
+                window.set_ime_surrounding_text(surrounding)
+            },
         }
     }
 }

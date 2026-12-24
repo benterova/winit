@@ -74,6 +74,7 @@ impl Dispatch<ZwpTextInputV3, TextInputData, WinitState> for TextInputState {
                 if window.ime_allowed() {
                     text_input.enable();
                     text_input.set_content_type_by_purpose(window.ime_purpose());
+                    window.send_surrounding_text(text_input);
                     text_input.commit();
                     state.events_sink.push_window_event(WindowEvent::Ime(Ime::Enabled), window_id);
                 }
@@ -121,12 +122,28 @@ impl Dispatch<ZwpTextInputV3, TextInputData, WinitState> for TextInputState {
                     None => return,
                 };
 
+                // The protocol deletes before it commits. The lengths count from the cursor of the
+                // text that was sent, which has no preedit in it.
+                let delete = text_input_data.pending_delete.take().map(|(before, after)| {
+                    windows.get(&window_id).map_or((0, 0), |window| {
+                        window.lock().unwrap().surrounding_chars(before, after)
+                    })
+                });
+
                 // Clear preedit, unless all we'll be doing next is sending a new preedit.
                 if text_input_data.pending_commit.is_some()
                     || text_input_data.pending_preedit.is_none()
+                    || delete.is_some()
                 {
                     state.events_sink.push_window_event(
                         WindowEvent::Ime(Ime::Preedit(String::new(), None)),
+                        window_id,
+                    );
+                }
+
+                if let Some((before_chars, after_chars)) = delete.filter(|chars| *chars != (0, 0)) {
+                    state.events_sink.push_window_event(
+                        WindowEvent::Ime(Ime::DeleteSurrounding { before_chars, after_chars }),
                         window_id,
                     );
                 }
@@ -149,8 +166,9 @@ impl Dispatch<ZwpTextInputV3, TextInputData, WinitState> for TextInputState {
                     );
                 }
             },
-            TextInputEvent::DeleteSurroundingText { .. } => {
-                // Not handled.
+            TextInputEvent::DeleteSurroundingText { before_length, after_length } => {
+                text_input_data.pending_delete =
+                    Some((before_length as usize, after_length as usize));
             },
             _ => {},
         }
@@ -185,6 +203,9 @@ pub struct TextInputDataInner {
 
     /// The commit to submit on `done`.
     pending_commit: Option<String>,
+
+    /// The bytes before and after the cursor to delete on `done`.
+    pending_delete: Option<(usize, usize)>,
 
     /// The preedit to submit on `done`.
     pending_preedit: Option<Preedit>,

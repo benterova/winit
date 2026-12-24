@@ -112,6 +112,10 @@ pub struct WindowState {
     /// The current IME purpose.
     ime_purpose: ImePurpose,
 
+    /// The text around the cursor of the focused text field, with the byte offsets of its cursor
+    /// and of the other end of its selection.
+    ime_surrounding: Option<(String, usize, usize)>,
+
     /// The text inputs observed on the window.
     text_inputs: Vec<ZwpTextInputV3>,
 
@@ -205,6 +209,7 @@ impl WindowState {
             has_pending_move: None,
             ime_allowed: false,
             ime_purpose: ImePurpose::Normal,
+            ime_surrounding: None,
             last_configure: None,
             max_inner_size: None,
             min_inner_size: MIN_WINDOW_SIZE,
@@ -1068,6 +1073,7 @@ impl WindowState {
             if allowed {
                 text_input.enable();
                 text_input.set_content_type_by_purpose(self.ime_purpose);
+                self.send_surrounding_text(text_input);
             } else {
                 text_input.disable();
             }
@@ -1088,6 +1094,36 @@ impl WindowState {
             text_input.set_cursor_rectangle(x, y, width, height);
             text_input.commit();
         }
+    }
+
+    /// Tell the input method the text around the cursor.
+    pub fn set_ime_surrounding_text(&mut self, surrounding: Option<(String, usize, usize)>) {
+        if self.ime_surrounding == surrounding {
+            return;
+        }
+        self.ime_surrounding = surrounding;
+        if !self.ime_allowed {
+            return;
+        }
+        for text_input in &self.text_inputs {
+            self.send_surrounding_text(text_input);
+            text_input.commit();
+        }
+    }
+
+    /// Adds the surrounding text to the state that the next commit of `text_input` applies.
+    pub fn send_surrounding_text(&self, text_input: &ZwpTextInputV3) {
+        if let Some((text, cursor, anchor)) = &self.ime_surrounding {
+            text_input.set_surrounding_text(text.clone(), *cursor as i32, *anchor as i32);
+        }
+    }
+
+    /// The characters that this many bytes before and after the cursor are.
+    pub fn surrounding_chars(&self, before: usize, after: usize) -> (usize, usize) {
+        let Some((text, cursor, anchor)) = &self.ime_surrounding else {
+            return (0, 0);
+        };
+        surrounding_chars(text, *cursor, *anchor, before, after)
     }
 
     /// Set the IME purpose.
@@ -1259,5 +1295,45 @@ fn into_sctk_adwaita_config(theme: Option<Theme>) -> sctk_adwaita::FrameConfig {
         Some(Theme::Light) => sctk_adwaita::FrameConfig::light(),
         Some(Theme::Dark) => sctk_adwaita::FrameConfig::dark(),
         None => sctk_adwaita::FrameConfig::auto(),
+    }
+}
+
+/// Characters in `before` bytes before the selection of `text` and `after` bytes behind it. Lengths that point into
+/// the middle of a character or out of the text take what is there.
+fn surrounding_chars(
+    text: &str,
+    cursor: usize,
+    anchor: usize,
+    before: usize,
+    after: usize,
+) -> (usize, usize) {
+    let (start, end) = (cursor.min(anchor), cursor.max(anchor));
+    let from = start.saturating_sub(before);
+    let to = end.saturating_add(after);
+    let mut chars = (0, 0);
+    for (at, _) in text.char_indices() {
+        if at >= from && at < start {
+            chars.0 += 1;
+        } else if at >= end && at < to {
+            chars.1 += 1;
+        }
+    }
+    chars
+}
+
+#[cfg(test)]
+mod surrounding_tests {
+    use super::surrounding_chars;
+
+    #[test]
+    fn bytes_around_the_cursor_become_characters() {
+        // "naïve ok": the ï takes two bytes.
+        let text = "na\u{ef}ve ok";
+        assert_eq!(surrounding_chars(text, 6, 6, 4, 0), (3, 0));
+        assert_eq!(surrounding_chars(text, 6, 6, 0, 3), (0, 3));
+        assert_eq!(surrounding_chars(text, 6, 6, 99, 99), (5, 3));
+        // From the ends of a selection.
+        assert_eq!(surrounding_chars(text, 6, 2, 1, 1), (1, 1));
+        assert_eq!(surrounding_chars("", 0, 0, 1, 1), (0, 0));
     }
 }
